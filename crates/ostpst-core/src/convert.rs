@@ -309,6 +309,20 @@ impl Out {
                 };
                 match rebuilt {
                     Ok(rb) => return self.rebuilt(pst, rb, bid_sub, nid, depth, what),
+                    // A top-level node that is no folder, message or attachment and whose
+                    // heap is one of the reserved, OST-only kinds: a PST has no use for it,
+                    // and copied block for block it makes Outlook report errors and SCANPST
+                    // abort. Left out rather than written half-readable.
+                    Err(e)
+                        if depth == 0
+                            && client != CLIENT_SIG_PC
+                            && client != CLIENT_SIG_TC
+                            && !matches!(nid & 0x1F, 0x02 | 0x03 | 0x04 | 0x05 | 0x08) =>
+                    {
+                        return Err(format!(
+                            "an Exchange-cache-only structure ({e}) that a PST does not use"
+                        ));
+                    }
                     Err(e) => self.problems.push(format!(
                         "{what}: its heap could not be laid out again for a PST ({e}); it \
                          was copied block for block and may not read back correctly"
