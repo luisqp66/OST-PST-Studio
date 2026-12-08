@@ -211,12 +211,33 @@ impl Special {
                 .find(|f| f.parent == parent && !f.search && f.name.eq_ignore_ascii_case(name))
                 .map(|f| f.nid)
         };
-        let mailbox = child(NID_ROOT_FOLDER, "Root - Mailbox").ok_or(
-            "no \"Root - Mailbox\" folder under the root, so there is no mailbox to point at",
-        )?;
+        // A localised OST names its mailbox in the user's language ("Racine - Boîte aux
+        // lettres", "Raíz - Buzón"...). Whatever its name, the mailbox is the folder under
+        // the root that holds IPM_SUBTREE.
+        let child_any = |parent: u32, names: &[&str]| -> Option<u32> {
+            names.iter().find_map(|n| child(parent, n))
+        };
+        let mailbox = child(NID_ROOT_FOLDER, "Root - Mailbox")
+            .or_else(|| {
+                folders
+                    .iter()
+                    .filter(|f| f.parent == NID_ROOT_FOLDER && !f.search)
+                    .find(|f| {
+                        folders.iter().any(|c| {
+                            c.parent == f.nid
+                                && !c.search
+                                && c.name.eq_ignore_ascii_case("IPM_SUBTREE")
+                        })
+                    })
+                    .map(|f| f.nid)
+            })
+            .ok_or("no mailbox folder holding IPM_SUBTREE under the root, so there is no mailbox to point at")?;
         let subtree = child(mailbox, "IPM_SUBTREE").ok_or("no IPM_SUBTREE in the mailbox")?;
         let finder = child(mailbox, "Finder");
-        let wastebasket = child(subtree, "Deleted Items")
+        let wastebasket = child_any(
+            subtree,
+            &["Deleted Items", "Éléments supprimés", "Elementos eliminados"],
+        )
             .or_else(|| {
                 folders
                     .iter()
@@ -253,12 +274,18 @@ impl Special {
             subtree,
             wastebasket,
             finder,
-            inbox: child(subtree, "Inbox"),
-            outbox: child(subtree, "Outbox"),
-            sentmail: child(subtree, "Sent Items"),
+            inbox: child_any(subtree, &["Inbox", "Boîte de réception", "Bandeja de entrada"]),
+            outbox: child_any(
+                subtree,
+                &["Outbox", "Boîte d'envoi", "Boîte d’envoi", "Bandeja de salida"],
+            ),
+            sentmail: child_any(
+                subtree,
+                &["Sent Items", "Éléments envoyés", "Elementos enviados"],
+            ),
             views: child(mailbox, "Views"),
             common_views: child(mailbox, "Common Views"),
-            drafts: child(subtree, "Drafts"),
+            drafts: child_any(subtree, &["Drafts", "Brouillons", "Borradores"]),
             appointment: by_class("ipf.appointment", "Calendar"),
             contact: by_class("ipf.contact", "Contacts"),
             journal: by_class("ipf.journal", "Journal"),
