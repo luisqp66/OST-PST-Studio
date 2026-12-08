@@ -551,16 +551,37 @@ pub fn convert(
                         "The message store was copied as it was, which Outlook will show as \
                          an empty mailbox until SCANPST has been run over it: {e}"
                     ));
-                    o.node(
+                    match crate::ostfix::store_without_password(pst, n) {
+                        Ok(props) => o.pc_node(pst, &props, n, &what),
+                        Err(_) => o.node(
+                            pst,
+                            (n.bid_data, n.bid_sub),
+                            (n.nid, n.nid),
+                            0,
+                            &what,
+                            &lookup,
+                        ),
+                    }
+                }
+            },
+            // No folder roles could be resolved: the store is still copied with its
+            // password cleared, so Outlook does not ask for one (issue #1).
+            None if !ansi && n.nid == NID_MESSAGE_STORE => {
+                match crate::ostfix::store_without_password(pst, n) {
+                    Ok(props) => {
+                        rewritten.push(n.nid);
+                        o.pc_node(pst, &props, n, &what)
+                    }
+                    Err(_) => o.node(
                         pst,
                         (n.bid_data, n.bid_sub),
                         (n.nid, n.nid),
                         0,
                         &what,
                         &lookup,
-                    )
+                    ),
                 }
-            },
+            }
             Some(fix) if n.nid_type() == 0x02 => match fix.folder_props(pst, n) {
                 Ok(Some(props)) => {
                     rewritten.push(n.nid);

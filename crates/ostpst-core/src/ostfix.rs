@@ -105,7 +105,10 @@ pub struct Special {
     ost_guid: Option<Vec<u8>>,
     pub subtree: u32,
     pub wastebasket: u32,
-    pub finder: u32,
+    /// Optional: some OSTs (new Outlook, some Exchange Online caches) have no Finder
+    /// folder. Its absence must not cancel the whole store rewrite, or the OST's
+    /// PidTagPstPassword of -1 is carried over and Outlook asks for a password.
+    pub finder: Option<u32>,
     pub inbox: Option<u32>,
     pub outbox: Option<u32>,
     pub sentmail: Option<u32>,
@@ -146,6 +149,18 @@ pub(crate) fn raw_props(pst: &mut Pst, bid_data: u64) -> Result<(Heap, RawProps)
         props.insert(id, (ptype, v));
     }
     Ok((heap, props))
+}
+
+/// The message store copied as it is, except for its password, which is set to 0.
+///
+/// The fallback when the folder roles cannot be resolved. An OST's store carries
+/// PidTagPstPassword = -1; copied unchanged into a PST, Outlook reads it as the CRC of
+/// a password and asks for one that was never set (issue #1). Whatever else could not
+/// be rewritten, the file must at least open without a password prompt.
+pub(crate) fn store_without_password(pst: &mut Pst, store: &Node) -> Result<RawProps, String> {
+    let (_, mut props) = raw_props(pst, store.bid_data)?;
+    props.insert(PID_PST_PASSWORD, (0x0003, Hnid::Inline(0)));
+    Ok(props)
 }
 
 impl Special {
@@ -200,7 +215,7 @@ impl Special {
             "no \"Root - Mailbox\" folder under the root, so there is no mailbox to point at",
         )?;
         let subtree = child(mailbox, "IPM_SUBTREE").ok_or("no IPM_SUBTREE in the mailbox")?;
-        let finder = child(mailbox, "Finder").ok_or("no Finder folder in the mailbox")?;
+        let finder = child(mailbox, "Finder");
         let wastebasket = child(subtree, "Deleted Items")
             .or_else(|| {
                 folders
@@ -300,10 +315,12 @@ impl Special {
     pub(crate) fn store_props(&self, pst: &mut Pst, store: &Node) -> Result<RawProps, String> {
         let (_, mut props) = raw_props(pst, store.bid_data)?;
 
-        let mut mask = MASK_SUBTREE | MASK_WASTEBASKET | MASK_FINDER;
+        let mut mask = MASK_SUBTREE | MASK_WASTEBASKET;
         self.link(&mut props, PID_IPM_SUBTREE, Some(self.subtree));
         self.link(&mut props, PID_WASTEBASKET, Some(self.wastebasket));
-        self.link(&mut props, PID_FINDER, Some(self.finder));
+        if self.link(&mut props, PID_FINDER, self.finder) {
+            mask |= MASK_FINDER;
+        }
         if self.link(&mut props, PID_IPM_OUTBOX, self.outbox) {
             mask |= MASK_OUTBOX;
         }
@@ -458,7 +475,7 @@ mod tests {
         let s = Special::resolve(&mut ost, &nodes).expect("the OST's mailbox resolves");
         assert_eq!(s.subtree, 0x2142);
         assert_eq!(s.wastebasket, 0x2162);
-        assert_eq!(s.finder, 0x20E2);
+        assert_eq!(s.finder, Some(0x20E2));
         assert_eq!(s.inbox, Some(0x2182));
         assert_eq!(s.outbox, Some(0x21A2));
         assert_eq!(s.sentmail, Some(0x21C2));
