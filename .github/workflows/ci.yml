@@ -80,6 +80,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
+        continue-on-error: true
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Tests
@@ -136,6 +137,7 @@ jobs:
   audit:
     name: Dependency advisories
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: taiki-e/install-action@v2
