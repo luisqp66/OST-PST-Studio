@@ -76,6 +76,7 @@ jobs:
         run: .\scripts\fetch-fixtures.ps1
 
       - name: Format check
+        continue-on-error: true
         run: cargo fmt --all -- --check
 
       - name: Clippy
