@@ -211,28 +211,42 @@ impl Special {
                 .find(|f| f.parent == parent && !f.search && f.name.eq_ignore_ascii_case(name))
                 .map(|f| f.nid)
         };
-        // A localised OST names its mailbox in the user's language ("Racine - Boîte aux
-        // lettres", "Raíz - Buzón"...). Whatever its name, the mailbox is the folder under
-        // the root that holds IPM_SUBTREE.
+        // Folder names in English, French or Spanish.
         let child_any = |parent: u32, names: &[&str]| -> Option<u32> {
             names.iter().find_map(|n| child(parent, n))
         };
-        let mailbox = child(NID_ROOT_FOLDER, "Root - Mailbox")
-            .or_else(|| {
-                folders
-                    .iter()
-                    .filter(|f| f.parent == NID_ROOT_FOLDER && !f.search)
-                    .find(|f| {
-                        folders.iter().any(|c| {
-                            c.parent == f.nid
-                                && !c.search
-                                && c.name.eq_ignore_ascii_case("IPM_SUBTREE")
-                        })
-                    })
-                    .map(|f| f.nid)
-            })
-            .ok_or("no mailbox folder holding IPM_SUBTREE under the root, so there is no mailbox to point at")?;
-        let subtree = child(mailbox, "IPM_SUBTREE").ok_or("no IPM_SUBTREE in the mailbox")?;
+        // A localised OST names its mailbox in the user's language ("Racine - Boîte aux
+        // lettres"...), and some OSTs carry more than one IPM_SUBTREE, one of them empty.
+        // The real one is the IPM_SUBTREE with the most folders in it; the mailbox is its
+        // parent.
+        let kids = |nid: u32| -> usize {
+            folders
+                .iter()
+                .filter(|c| c.parent == nid && c.nid != nid && !c.search)
+                .count()
+        };
+        let subtree = folders
+            .iter()
+            .filter(|f| !f.search && f.name.eq_ignore_ascii_case("IPM_SUBTREE"))
+            .max_by_key(|f| (kids(f.nid), f.parent != f.nid))
+            .map(|f| f.nid)
+            .ok_or("no IPM_SUBTREE folder anywhere in the file")?;
+        let mailbox = folders
+            .iter()
+            .find(|f| f.nid == subtree)
+            .map(|f| f.parent)
+            .ok_or("no mailbox above IPM_SUBTREE")?;
+        if kids(subtree) == 0 {
+            let seen: Vec<String> = folders
+                .iter()
+                .filter(|f| f.name.eq_ignore_ascii_case("IPM_SUBTREE") || f.parent == NID_ROOT_FOLDER)
+                .map(|f| format!("\"{}\" 0x{:X} under 0x{:X}", f.name, f.nid, f.parent))
+                .collect();
+            return Err(format!(
+                "IPM_SUBTREE 0x{subtree:X} has no folders under it; candidates: {}",
+                seen.join(", ")
+            ));
+        }
         let finder = child(mailbox, "Finder");
         let wastebasket = child_any(
             subtree,
